@@ -2,7 +2,8 @@
 
 AI가 “조용하다·저소음”이라고 추천한 가전 답변에서 **빠진 작동 모드(취침 vs 실제 가동)와 데시벨(dB) 수치**를 아날로그 소음계 바늘과 상대 청음으로 대조하는 웹 계측 도구입니다.
 
-- **배포 주소:** https://quiet-db.vercel.app *(배포 완료 후 확정 URL 반영)*
+- **배포 주소:** https://quiet-db.vercel.app
+- **시연 영상 (한국어 내레이션 · 상대 청음 포함):** https://youtu.be/H8VvBs_WMpE
 - **데이터 출처:** [GenRank.com](https://www.genrank.com/ko-kr) API v2 실시간 연동 (매주 일요일 새 측정 자동 갱신)
 - **모바일 6개 해상도 점검표:** [`docs/phone-check.md`](docs/phone-check.md)
 
