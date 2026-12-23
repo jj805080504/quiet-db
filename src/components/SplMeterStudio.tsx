@@ -2,8 +2,8 @@
 
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { AcousticPreviewEngine } from "@/lib/audioEngine";
-import { buildSellerInquiryMessage, ROOM_BASELINES } from "@/lib/appliances";
+import { AcousticPreviewEngine, type MaskingTrack } from "@/lib/audioEngine";
+import { buildSellerInquiryMessage, ROOM_BASELINES, STATUTORY_NOISE_REFS } from "@/lib/appliances";
 import { computePerceivedLoudnessRatio, type ParsedAiTapeStrip } from "@/lib/claimParser";
 import {
   downloadMeterCardPng,
@@ -28,12 +28,14 @@ function specBadge(item: AuditedApplianceItem): { text: string; cls: string } {
   const st = item.spec.specStatus;
   if (st === "GAP_VERIFIED") {
     return {
-      text: item.perceivedLoudnessRatio ? `청감 약 ${item.perceivedLoudnessRatio}배 격차 확인` : "최소↔최대 격차 확인",
+      text: item.perceivedLoudnessRatio
+        ? `40dB 참고선 초과 · 청감 약 ${item.perceivedLoudnessRatio}배`
+        : "최소↔최대 격차 확인",
       cls: "stamp-badge stamp-danger",
     };
   }
   if (st === "LOW_GAP_HONEST") {
-    return { text: "표준 34dB 공식 인증 · 정직 대조군", cls: "stamp-badge stamp-ok" };
+    return { text: "40dB 참고선 이하 · 표준 34dB 인증", cls: "stamp-badge stamp-ok" };
   }
   if (st === "MAX_UNPUBLISHED") {
     return { text: "제조사 최대 dB 미표기 · 판정 불가", cls: "stamp-badge stamp-warn" };
@@ -54,13 +56,16 @@ export function SplMeterStudio({
 }) {
   const [filter, setFilter] = useState<FilterKind>("ALL");
   const [selectedSlug, setSelectedSlug] = useState<string>(
-    initialSlug || appliances[1]?.spec.slug || appliances[0]?.spec.slug || ""
+    initialSlug || appliances[0]?.spec.slug || ""
   );
   const [tapeIdx, setTapeIdx] = useState<number>(0);
   const [activeMode, setActiveMode] = useState<"ai" | "operating">("operating");
   const [isPlaying, setIsPlaying] = useState<boolean>(false);
-  const [roomPresetId, setRoomPresetId] = useState<string>("studio-evening");
-  const [roomEstimatedDb, setRoomEstimatedDb] = useState<number>(38);
+  const [maskingTrack, setMaskingTrack] = useState<MaskingTrack>("off");
+  const [recordingVoice, setRecordingVoice] = useState<boolean>(false);
+  const [voiceReady, setVoiceReady] = useState<boolean>(false);
+  const [roomPresetId, setRoomPresetId] = useState<string>("bedroom-night");
+  const [roomEstimatedDb, setRoomEstimatedDb] = useState<number>(32);
   const [micMeasuring, setMicMeasuring] = useState<boolean>(false);
   const [micMessage, setMicMessage] = useState<string | null>(null);
   const [copyFeedback, setCopyFeedback] = useState<string | null>(null);
@@ -98,7 +103,6 @@ export function SplMeterStudio({
   const tapes = current?.tapes ?? [];
   const activeTape = tapes[tapeIdx] ?? current?.primaryTape ?? null;
 
-  // Derive sound audition dBs transparently
   const quietAuditionDb = activeTape?.quotedDb ?? current?.spec.minDb ?? 25;
   const loudAuditionDb = current?.spec.maxDb ?? current?.spec.demoFallbackMaxDb ?? 52;
   const activeSoundDb = activeMode === "ai" ? quietAuditionDb : loudAuditionDb;
@@ -110,14 +114,12 @@ export function SplMeterStudio({
     return computePerceivedLoudnessRatio(baseLow, current.spec.maxDb);
   }, [activeTape, current]);
 
-  // Keep Web Audio smoothly synced when mode or appliance changes while playing
   useEffect(() => {
     if (!isPlaying || !current) return;
     if (!engineRef.current) engineRef.current = new AcousticPreviewEngine();
     engineRef.current.updateLevel(current.spec.soundProfile, activeSoundDb, Math.max(quietAuditionDb, loudAuditionDb));
   }, [isPlaying, current, activeSoundDb, quietAuditionDb, loudAuditionDb]);
 
-  // Oscilloscope live animation loop
   useEffect(() => {
     const canvas = scopeCanvasRef.current;
     if (!canvas) return;
@@ -133,7 +135,6 @@ export function SplMeterStudio({
       ctx.fillStyle = "#171b1c";
       ctx.fillRect(0, 0, w, h);
 
-      // Subtle center reference hairline
       ctx.strokeStyle = "rgba(169,189,179,0.22)";
       ctx.lineWidth = 1;
       ctx.beginPath();
@@ -159,9 +160,7 @@ export function SplMeterStudio({
       }
       ctx.stroke();
 
-      if (isPlaying) {
-        rafId = window.requestAnimationFrame(draw);
-      }
+      if (isPlaying) rafId = window.requestAnimationFrame(draw);
     };
 
     draw();
@@ -184,7 +183,12 @@ export function SplMeterStudio({
       engineRef.current.stopSound();
       setIsPlaying(false);
     } else {
-      engineRef.current.start(current.spec.soundProfile, activeSoundDb, Math.max(quietAuditionDb, loudAuditionDb));
+      engineRef.current.start(
+        current.spec.soundProfile,
+        activeSoundDb,
+        Math.max(quietAuditionDb, loudAuditionDb),
+        maskingTrack
+      );
       setIsPlaying(true);
     }
   };
@@ -198,14 +202,76 @@ export function SplMeterStudio({
     }
   };
 
+  const handleToggleLullaby = () => {
+    const next: MaskingTrack = maskingTrack === "lullaby" ? "off" : "lullaby";
+    setMaskingTrack(next);
+    if (!engineRef.current) engineRef.current = new AcousticPreviewEngine();
+    if (!isPlaying && next === "lullaby") {
+      engineRef.current.start(
+        current.spec.soundProfile,
+        activeSoundDb,
+        Math.max(quietAuditionDb, loudAuditionDb),
+        "lullaby"
+      );
+      setIsPlaying(true);
+    } else {
+      engineRef.current.setMaskingTrack(next);
+    }
+  };
+
+  const handleRecordOwnVoice = async () => {
+    if (!engineRef.current) engineRef.current = new AcousticPreviewEngine();
+    if (voiceReady && maskingTrack === "voice") {
+      setMaskingTrack("off");
+      engineRef.current.setMaskingTrack("off");
+      return;
+    }
+    if (voiceReady && engineRef.current.hasRecordedVoice()) {
+      setMaskingTrack("voice");
+      if (!isPlaying) {
+        engineRef.current.start(
+          current.spec.soundProfile,
+          activeSoundDb,
+          Math.max(quietAuditionDb, loudAuditionDb),
+          "voice"
+        );
+        setIsPlaying(true);
+      } else {
+        engineRef.current.setMaskingTrack("voice");
+      }
+      return;
+    }
+
+    setRecordingVoice(true);
+    setMicMessage("2.5초간 작은 목소리로 말해 보세요 (예: '이거 켜고 잘 수 있을까?' · 브라우저 RAM 전용, 0바이트 전송)...");
+    try {
+      await engineRef.current.recordLocalVoiceSample(2500);
+      setVoiceReady(true);
+      setMaskingTrack("voice");
+      engineRef.current.start(
+        current.spec.soundProfile,
+        activeSoundDb,
+        Math.max(quietAuditionDb, loudAuditionDb),
+        "voice"
+      );
+      setIsPlaying(true);
+      setMicMessage(
+        "내 목소리 위에 가전 소리를 얹었습니다. 취침 ↔ 실제 가동 스위치를 번갈아 눌러 목소리가 묻히는지 들어 보세요 (서버 전송 없음)."
+      );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "마이크 접근이 거부되었습니다.";
+      setMicMessage(`${msg} — 옆의 '밤 11시 자장가 얹기' 버튼으로 마이크 없이도 마스킹을 바로 체험할 수 있습니다.`);
+    } finally {
+      setRecordingVoice(false);
+    }
+  };
+
   const handleMeasureMic = async () => {
     setMicMeasuring(true);
-    setMicMessage("3초간 내 방 상대 레벨을 재는 중입니다 (브라우저 로컬 처리 · 녹음·서버 전송 없음)...");
+    setMicMessage("2.5초간 밤 11시 내 방 상대 레벨을 재는 중입니다 (기기 밖 전송 없음 · 비교정 추정치)...");
     try {
       if (!engineRef.current) engineRef.current = new AcousticPreviewEngine();
-      // Pause playback during mic sampling so speaker doesn't feed into mic
-      const wasPlaying = isPlaying;
-      if (wasPlaying) {
+      if (isPlaying) {
         engineRef.current.stopSound();
         setIsPlaying(false);
       }
@@ -217,7 +283,7 @@ export function SplMeterStudio({
       );
     } catch (err) {
       const msg = err instanceof Error ? err.message : "마이크 접근이 거부되었습니다.";
-      setMicMessage(`${msg} — 아래 방 기준 프리셋으로 바로 비교할 수 있습니다.`);
+      setMicMessage(`${msg} — 아래 방 기준 버튼으로 바로 비교할 수 있습니다.`);
     } finally {
       setMicMeasuring(false);
     }
@@ -228,7 +294,7 @@ export function SplMeterStudio({
     try {
       await navigator.clipboard.writeText(msg);
       setCopiedBtn(true);
-      setCopyFeedback("판매처·고객센터용 최대 dB 문의 문구를 복사했습니다.");
+      setCopyFeedback("판매처·고객센터용 실제 가동 dB 문의 문구를 복사했습니다.");
       window.setTimeout(() => setCopiedBtn(false), 3000);
     } catch {
       setCopiedBtn(false);
@@ -249,75 +315,22 @@ export function SplMeterStudio({
       savedAtIso: new Date().toISOString(),
     });
     setPinnedSlugs(next.map((p) => p.slug));
-    setCopyFeedback(`"${current.spec.shortName}"을 내 측정 기록지에 꽂았습니다. 다음 일요일 새 측정과 자동 대조됩니다.`);
+    setCopyFeedback(`"${current.spec.shortName}"을 내 측정 기록지에 꽂았습니다. 다음 일요일 새 측정과 자동 비교됩니다.`);
   };
 
   const isPinned = pinnedSlugs.includes(current.spec.slug);
   const badge = specBadge(current);
   const tapeSt = activeTape ? statusLabel(activeTape.status) : null;
-
-  const roomDeltaMax =
-    current.spec.maxDb !== null ? Number((current.spec.maxDb - roomEstimatedDb).toFixed(1)) : null;
+  const legalDelta =
+    current.spec.maxDb !== null
+      ? Number((current.spec.maxDb - STATUTORY_NOISE_REFS.nightAirborneDb).toFixed(1))
+      : null;
 
   return (
     <div>
-      {/* Specimen Filter + Selector Strip (hidden on single-product detail page) */}
+      {/* Compact 1-row Specimen Bar ABOVE the meter (filters tucked below so 375px sees Play button with 0 scroll!) */}
       {!compact && (
-        <div className="specimen-bar" aria-label="가전 시료 선택">
-          <div className="filter-row" role="group" aria-label="검증 상태별 필터">
-            <button
-              type="button"
-              className="filter-pill"
-              aria-pressed={filter === "ALL"}
-              onClick={() => setFilter("ALL")}
-            >
-              전체 {appliances.length}종
-            </button>
-            <button
-              type="button"
-              className="filter-pill"
-              aria-pressed={filter === "GAP_VERIFIED"}
-              onClick={() => {
-                setFilter("GAP_VERIFIED");
-                const first = appliances.find((a) => a.spec.specStatus === "GAP_VERIFIED");
-                if (first) handleSelectAppliance(first.spec.slug);
-              }}
-            >
-              격차 확인 {appliances.filter((a) => a.spec.specStatus === "GAP_VERIFIED").length}
-            </button>
-            <button
-              type="button"
-              className="filter-pill"
-              aria-pressed={filter === "UNPUBLISHED"}
-              onClick={() => {
-                setFilter("UNPUBLISHED");
-                const first = appliances.find(
-                  (a) => a.spec.specStatus === "MAX_UNPUBLISHED" || a.spec.specStatus === "BOTH_UNPUBLISHED"
-                );
-                if (first) handleSelectAppliance(first.spec.slug);
-              }}
-            >
-              제조사 최대 dB 미표기{" "}
-              {
-                appliances.filter(
-                  (a) => a.spec.specStatus === "MAX_UNPUBLISHED" || a.spec.specStatus === "BOTH_UNPUBLISHED"
-                ).length
-              }
-            </button>
-            <button
-              type="button"
-              className="filter-pill"
-              aria-pressed={filter === "LOW_GAP_HONEST"}
-              onClick={() => {
-                setFilter("LOW_GAP_HONEST");
-                const first = appliances.find((a) => a.spec.specStatus === "LOW_GAP_HONEST");
-                if (first) handleSelectAppliance(first.spec.slug);
-              }}
-            >
-              정직 대조군 {appliances.filter((a) => a.spec.specStatus === "LOW_GAP_HONEST").length}
-            </button>
-          </div>
-
+        <div className="specimen-bar" aria-label="결제 후보 가전 시료 선택">
           <div className="specimen-strip" role="tablist" aria-label="가전 제품 선택 탭">
             {filteredAppliances.map((item) => {
               const sel = item.spec.slug === current.spec.slug;
@@ -337,9 +350,7 @@ export function SplMeterStudio({
                   onClick={() => handleSelectAppliance(item.spec.slug)}
                 >
                   <span className="specimen-tab-name">{item.spec.shortName}</span>
-                  <span className="specimen-tab-meta">
-                    {item.spec.deviceType} · {quickMetric}
-                  </span>
+                  <span className="specimen-tab-meta">{quickMetric}</span>
                 </button>
               );
             })}
@@ -348,33 +359,44 @@ export function SplMeterStudio({
       )}
 
       {/* THE SINGLE PHYSICAL ARTIFACT: ANALOG ACOUSTIC SPL METER */}
-      <section className="meter-chassis" aria-label={`${current.spec.name} 아날로그 소음 대조 계측기`}>
+      <section className="meter-chassis" aria-label={`${current.spec.name} 밤 11시 침대 옆 소음 계측기`}>
         <span className="meter-screw meter-screw-tl" aria-hidden="true" />
         <span className="meter-screw meter-screw-tr" aria-hidden="true" />
         <span className="meter-screw meter-screw-bl" aria-hidden="true" />
         <span className="meter-screw meter-screw-br" aria-hidden="true" />
 
-        {/* Instrument Nameplate */}
+        {/* Compact Instrument Nameplate */}
         <div className="meter-nameplate">
-          <div>
+          <div style={{ minWidth: 0 }}>
             <h2 className="meter-model-title">{current.spec.name}</h2>
             <div className="meter-model-sub">
               <span>{current.spec.deviceType}</span>
               {current.categoryRank !== null && (
-                <span className="mono">
-                  GenRank 부문 {current.categoryRank}위
-                  {current.categoryTotal ? ` / ${current.categoryTotal}개` : ""}
+                <a
+                  href={genrankEntityUrl(current.spec.entitySlug)}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="mono"
+                  style={{ color: "var(--pine)", fontWeight: 700 }}
+                >
+                  GenRank {current.categoryRank}위 ↗
+                </a>
+              )}
+              {legalDelta !== null ? (
+                <span className="mono" style={{ color: legalDelta > 0 ? "var(--vermilion)" : "var(--pine)", fontWeight: 700 }}>
+                  야간 40dB 대비 {legalDelta > 0 ? `+${legalDelta}dB` : `${legalDelta}dB`}
+                </span>
+              ) : (
+                <span className="mono" style={{ color: "var(--amber)", fontWeight: 700 }}>
+                  최대 dB 공식 미표기
                 </span>
               )}
-              <span className="mono">
-                이번 주 조용 언급 {current.quietClaimCount}/{current.tapes.length}편
-              </span>
             </div>
           </div>
           <span className={badge.cls}>{badge.text}</span>
         </div>
 
-        {/* Analog Dial Well + 3-Channel Instrument Readout + Live Oscilloscope */}
+        {/* Analog Dial Well */}
         <div className="dial-well">
           <AnalogDialSvg
             aiDb={activeTape?.quotedDb ?? null}
@@ -388,17 +410,61 @@ export function SplMeterStudio({
             productShortName={current.spec.shortName}
           />
 
+          {/* Compact Primary Action Deck IMMEDIATELY under Dial — visible above the fold on 375x812! */}
+          <div className="instant-deck">
+            <div className="mode-rocker" role="group" aria-label="밤 11시 작동 조건 전환 스위치">
+              <button
+                type="button"
+                className="mode-rocker-btn"
+                aria-pressed={activeMode === "ai"}
+                onClick={() => handleModeSwitch("ai")}
+              >
+                <span className="mode-rocker-title">AI 말한 조건 (취침)</span>
+                <span className="mode-rocker-sub">
+                  {activeTape?.quotedDb !== null && activeTape?.quotedDb !== undefined
+                    ? `AI 인용 ${activeTape.quotedDb} dB`
+                    : current.spec.minDb !== null
+                      ? `공식 최저 ${current.spec.minDb} dB`
+                      : `수치 없음 · ${quietAuditionDb} dB 가정`}
+                </span>
+              </button>
+              <button
+                type="button"
+                className="mode-rocker-btn mode-loud"
+                aria-pressed={activeMode === "operating"}
+                onClick={() => handleModeSwitch("operating")}
+              >
+                <span className="mode-rocker-title">실제 가동 (최대)</span>
+                <span className="mode-rocker-sub">
+                  {current.spec.maxDb !== null
+                    ? `공식 ${current.spec.maxDb} dB${activeLoudnessRatio ? ` · 약 ${activeLoudnessRatio}배` : ""}`
+                    : `공식 미표기 · 참고 ${loudAuditionDb} dB`}
+                </span>
+              </button>
+            </div>
+
+            <button
+              type="button"
+              className={`btn-primary instant-play-btn ${isPlaying ? "btn-playing" : ""}`}
+              onClick={handleToggleSound}
+            >
+              {isPlaying
+                ? `소리 끄기 (${activeMode === "ai" ? "취침" : "실제 가동"} ${activeSoundDb}dB 재생 중)`
+                : `바로 들어 보기 — ${activeMode === "ai" ? "취침" : "실제 가동"} 상대 차이 켜기`}
+            </button>
+            <div style={{ fontSize: "0.71rem", color: "var(--ink-muted)", textAlign: "center", lineHeight: 1.3 }}>
+              ※ 두 모드의 상대 크기 차이 합성음 · 실제 제품 절대 음량·음색 아님 (기기별 스피커 차이 있음)
+            </div>
+          </div>
+
+          {/* 3-Channel Digital Readout + Live Oscilloscope */}
           <div className="readout-strip">
             <div className="readout-cell">
               <div className="readout-label">
                 <span className="dot-swatch dot-ink" aria-hidden="true" />
-                AI 답변 수치
+                AI 원문 수치
               </div>
-              <div
-                className={`readout-val ${
-                  activeTape?.status === "NO_NUMBER" ? "readout-val-danger" : ""
-                }`}
-              >
+              <div className={`readout-val ${activeTape?.status === "NO_NUMBER" ? "readout-val-danger" : ""}`}>
                 {activeTape?.quotedDb !== null && activeTape?.quotedDb !== undefined
                   ? `${activeTape.quotedDb} dB`
                   : activeTape?.hasQuietClaim
@@ -409,8 +475,8 @@ export function SplMeterStudio({
                 {activeTape?.status === "NO_NUMBER"
                   ? `"${activeTape.quietPhrase ?? "조용하다"}" 표현만 있고 dB 누락`
                   : activeTape?.quotedDb !== null && activeTape?.quotedDb !== undefined
-                    ? `${activeTape.modelName} 원문 인용 수치`
-                    : `${activeTape?.modelName ?? "AI"} 답변에서 소음 수치 미언급`}
+                    ? `${activeTape.modelName} 원문 인용`
+                    : `${activeTape?.modelName ?? "AI"} 소음 수치 미언급`}
               </div>
             </div>
 
@@ -441,22 +507,22 @@ export function SplMeterStudio({
 
             <div className="readout-cell">
               <div className="readout-label">
-                <span className="dot-swatch dot-pine" aria-hidden="true" />
-                내 방 기준 대조
+                <span className="dot-swatch dot-amber" aria-hidden="true" />
+                야간 참고선 (40dB)
               </div>
-              <div className="readout-val readout-val-ok">
-                {roomDeltaMax !== null
-                  ? roomDeltaMax > 0
-                    ? `+${roomDeltaMax} dB`
-                    : `${roomDeltaMax} dB`
-                  : `기준 ${roomEstimatedDb}`}
+              <div
+                className={`readout-val ${
+                  legalDelta === null ? "readout-val-warn" : legalDelta > 0 ? "readout-val-danger" : "readout-val-ok"
+                }`}
+              >
+                {legalDelta !== null ? (legalDelta > 0 ? `+${legalDelta} dB` : `${legalDelta} dB`) : "판정 불가"}
               </div>
               <div className="readout-caption">
-                {roomDeltaMax !== null
-                  ? roomDeltaMax >= 10
-                    ? `추정 방 소음(${roomEstimatedDb})보다 뚜렷하게 큼`
-                    : `추정 방 소음(${roomEstimatedDb})과 비슷한 대역`
-                  : `최대 dB 미표기 · 판매처 확인 필요`}
+                {legalDelta !== null
+                  ? legalDelta > 0
+                    ? "층간소음 야간 참고선(40dB)보다 높음"
+                    : "층간소음 야간 참고선(40dB) 이하"
+                  : "제조사 최대 dB 미표기 · 문의 필요"}
               </div>
             </div>
           </div>
@@ -464,60 +530,40 @@ export function SplMeterStudio({
           <div className="scope-strip" aria-hidden="true">
             <span className="scope-label">
               {isPlaying
-                ? `LIVE ${activeMode === "ai" ? "LOW" : "MAX"} · ${activeSoundDb}dB REL`
-                : "AUDIO IDLE · STANDBY"}
+                ? `LIVE ${activeMode === "ai" ? "LOW" : "MAX"} · ${activeSoundDb}dB${
+                    maskingTrack === "voice" ? " + MY VOICE" : maskingTrack === "lullaby" ? " + LULLABY" : ""
+                  }`
+                : "AUDIO STANDBY · 20–90 dB(A)"}
             </span>
-            <canvas ref={scopeCanvasRef} width={360} height={30} className="scope-canvas" />
+            <canvas ref={scopeCanvasRef} width={360} height={26} className="scope-canvas" />
           </div>
         </div>
 
-        {/* Physical Control Deck */}
+        {/* 11 PM Bedside Masking Lab & Room Baseline Deck */}
         <div className="control-deck">
-          <div>
-            <div className="mode-switch-label">
-              1. 작동 조건 스위치 — AI가 말한 조건과 실제 가동 조건을 맞대어 바늘과 소리 차이를 확인하세요
-            </div>
-            <div className="mode-rocker" role="group" aria-label="작동 조건 전환 스위치">
-              <button
-                type="button"
-                className="mode-rocker-btn"
-                aria-pressed={activeMode === "ai"}
-                onClick={() => handleModeSwitch("ai")}
-              >
-                <span className="mode-rocker-title">AI가 말한 조건 (취침·최소)</span>
-                <span className="mode-rocker-sub">
-                  {activeTape?.quotedDb !== null && activeTape?.quotedDb !== undefined
-                    ? `AI 인용 ${activeTape.quotedDb} dB`
-                    : current.spec.minDb !== null
-                      ? `공식 최저 ${current.spec.minDb} dB (${current.spec.minModeLabel})`
-                      : `수치 미기재 · 취침 기준 ${quietAuditionDb} dB 가정`}
-                </span>
-              </button>
-              <button
-                type="button"
-                className="mode-rocker-btn mode-loud"
-                aria-pressed={activeMode === "operating"}
-                onClick={() => handleModeSwitch("operating")}
-              >
-                <span className="mode-rocker-title">실제 가동 조건 (표준·최대)</span>
-                <span className="mode-rocker-sub">
-                  {current.spec.maxDb !== null
-                    ? `공식 ${current.spec.maxDb} dB (${current.spec.maxModeLabel})`
-                    : `공식 미표기 · 참고 시뮬 ${loudAuditionDb} dB`}
-                </span>
-              </button>
-            </div>
-          </div>
-
           <div className="audio-action-row">
             <button
               type="button"
-              className={`btn-primary ${isPlaying ? "btn-playing" : ""}`}
-              onClick={handleToggleSound}
+              className="btn-secondary"
+              aria-pressed={maskingTrack === "lullaby"}
+              onClick={handleToggleLullaby}
             >
-              {isPlaying
-                ? `소리 끄기 (현재 ${activeMode === "ai" ? "취침·최소" : "실제 가동"} 재생 중)`
-                : `소리 켜기 — ${activeMode === "ai" ? "취침" : "실제 가동"} 상대 차이 직접 듣기`}
+              {maskingTrack === "lullaby" ? "밤 11시 자장가 끄기" : "+ 밤 11시 자장가 얹어 묻힘 듣기"}
+            </button>
+            <button
+              type="button"
+              className="btn-secondary"
+              disabled={recordingVoice}
+              aria-pressed={maskingTrack === "voice"}
+              onClick={handleRecordOwnVoice}
+            >
+              {recordingVoice
+                ? "내 목소리 2.5초 녹음 중..."
+                : maskingTrack === "voice"
+                  ? "내 목소리 마스킹 끄기"
+                  : voiceReady
+                    ? "내 목소리 위에 가전 소리 덮기"
+                    : "내 목소리 2.5초 녹음해 덮어보기"}
             </button>
             <button
               type="button"
@@ -525,19 +571,20 @@ export function SplMeterStudio({
               disabled={micMeasuring}
               onClick={handleMeasureMic}
             >
-              {micMeasuring ? "3초 측정 중..." : "내 방 상대 레벨 3초 재기 (마이크)"}
+              {micMeasuring ? "방 측정 중..." : "내 방 상대 레벨 3초 재기"}
             </button>
           </div>
 
           <p className="honesty-note">
-            <strong>청음 안내:</strong> 두 모드의 <strong>상대 크기 차이</strong>를 흉내 낸 합성 소리입니다(실제
-            제품의 절대 음압·음색과 다름 · 스마트폰 스피커는 저주파 재현 제한).
+            <strong>청음·개인정보 안내:</strong> 두 모드의 <strong>상대 크기 차이</strong>를 흉내 낸 합성 소리입니다(실제
+            절대 음압·음색 아님 · 폰 스피커 저주파 제한). 내 목소리·방 측정은 브라우저 메모리에서만 처리되며 서버로{" "}
+            <strong>0바이트</strong> 전송됩니다.
             {isLoudSimulated &&
-              ` 이 모델은 제조사 최대 dB가 공식 미표기 상태이므로 실제 가동 청음은 동급 참고치(${loudAuditionDb} dB) 기준 시뮬레이션으로 표시합니다.`}
+              ` 이 모델은 제조사 최대 dB가 미표기이므로 실제 가동 청음은 동급 참고치(${loudAuditionDb} dB) 기준 시뮬레이션입니다.`}
           </p>
 
-          <div className="room-bar" role="group" aria-label="내 방 배경음 추정 기준">
-            <span className="room-bar-title">방 기준 추정치:</span>
+          <div className="room-bar" role="group" aria-label="밤 11시 방 기준 및 시료 필터">
+            <span className="room-bar-title">기준선:</span>
             {ROOM_BASELINES.map((b) => (
               <button
                 key={b.id}
@@ -553,6 +600,64 @@ export function SplMeterStudio({
                 {b.label} ({b.estimatedDb})
               </button>
             ))}
+            {!compact && (
+              <>
+                <span className="room-bar-title" style={{ marginLeft: 4 }}>
+                  시료:
+                </span>
+                <button
+                  type="button"
+                  className="room-chip"
+                  aria-pressed={filter === "ALL"}
+                  onClick={() => setFilter("ALL")}
+                >
+                  전체 {appliances.length}
+                </button>
+                <button
+                  type="button"
+                  className="room-chip"
+                  aria-pressed={filter === "GAP_VERIFIED"}
+                  onClick={() => {
+                    setFilter("GAP_VERIFIED");
+                    const first = appliances.find((a) => a.spec.specStatus === "GAP_VERIFIED");
+                    if (first) handleSelectAppliance(first.spec.slug);
+                  }}
+                >
+                  격차 확인 {appliances.filter((a) => a.spec.specStatus === "GAP_VERIFIED").length}
+                </button>
+                <button
+                  type="button"
+                  className="room-chip"
+                  aria-pressed={filter === "UNPUBLISHED"}
+                  onClick={() => {
+                    setFilter("UNPUBLISHED");
+                    const first = appliances.find(
+                      (a) => a.spec.specStatus === "MAX_UNPUBLISHED" || a.spec.specStatus === "BOTH_UNPUBLISHED"
+                    );
+                    if (first) handleSelectAppliance(first.spec.slug);
+                  }}
+                >
+                  최대 dB 미표기{" "}
+                  {
+                    appliances.filter(
+                      (a) => a.spec.specStatus === "MAX_UNPUBLISHED" || a.spec.specStatus === "BOTH_UNPUBLISHED"
+                    ).length
+                  }
+                </button>
+                <button
+                  type="button"
+                  className="room-chip"
+                  aria-pressed={filter === "LOW_GAP_HONEST"}
+                  onClick={() => {
+                    setFilter("LOW_GAP_HONEST");
+                    const first = appliances.find((a) => a.spec.specStatus === "LOW_GAP_HONEST");
+                    if (first) handleSelectAppliance(first.spec.slug);
+                  }}
+                >
+                  40dB 이하 {appliances.filter((a) => a.spec.specStatus === "LOW_GAP_HONEST").length}
+                </button>
+              </>
+            )}
             {micMessage && <div className="mic-status-msg">{micMessage}</div>}
           </div>
         </div>
@@ -604,40 +709,27 @@ export function SplMeterStudio({
             <span style={{ color: "var(--ink-muted)" }}>실사용 장면: {current.spec.typicalUsageContext}.</span>
           </p>
 
-          {/* Direct Clickable GenRank & Manufacturer Source Links */}
           <div className="tape-links">
             {activeTape && (
-              <a
-                href={genrankQuestionUrl(activeTape.questionSlug)}
-                target="_blank"
-                rel="noopener noreferrer"
-              >
+              <a href={genrankQuestionUrl(activeTape.questionSlug)} target="_blank" rel="noopener noreferrer">
                 GenRank 질문 원문 ↗
               </a>
             )}
-            <a
-              href={genrankEntityUrl(current.spec.entitySlug)}
-              target="_blank"
-              rel="noopener noreferrer"
-            >
+            <a href={genrankEntityUrl(current.spec.entitySlug)} target="_blank" rel="noopener noreferrer">
               GenRank 제품 페이지 ↗
             </a>
-            <a
-              href={genrankCategoryUrl(current.spec.categoryKey)}
-              target="_blank"
-              rel="noopener noreferrer"
-            >
+            <a href={genrankCategoryUrl(current.spec.categoryKey)} target="_blank" rel="noopener noreferrer">
               GenRank 카테고리 순위 ↗
             </a>
             <a href={current.spec.specSourceUrl} target="_blank" rel="noopener noreferrer">
               제조사 공식 출처 ↗
             </a>
-            {!compact && (
-              <Link href={`/p/${current.spec.slug}`}>제품 정밀 판독표 →</Link>
-            )}
+            <a href={STATUTORY_NOISE_REFS.nightAirborneUrl} target="_blank" rel="noopener noreferrer">
+              국가법령정보센터 40dB 기준 ↗
+            </a>
+            {!compact && <Link href={`/p/${current.spec.slug}`}>제품 정밀 판독표 →</Link>}
           </div>
 
-          {/* Immediate Consumer Actions */}
           <div className="action-strip">
             <button type="button" className="btn-secondary" aria-pressed={copiedBtn} onClick={handleCopyInquiry}>
               {copiedBtn ? "문의 문구 복사됨" : "판매처에 최대 dB 묻기 문구 복사"}
@@ -677,7 +769,11 @@ export function SplMeterStudio({
             >
               판독표 PNG 저장
             </button>
-            {copyFeedback && <div className="copy-feedback" role="status">{copyFeedback}</div>}
+            {copyFeedback && (
+              <div className="copy-feedback" role="status">
+                {copyFeedback}
+              </div>
+            )}
           </div>
         </div>
       </section>

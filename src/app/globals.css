@@ -54,12 +54,12 @@ select:focus-visible {
 .site-header-inner {
   max-width: var(--desk-max);
   margin: 0 auto;
-  padding: 12px 16px;
+  padding: 8px 16px;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: 8px;
 }
 
 .brand-mark {
@@ -114,12 +114,12 @@ select:focus-visible {
 .desk-main {
   max-width: var(--desk-max);
   margin: 0 auto;
-  padding: 20px 16px 56px;
+  padding: 12px 16px 56px;
 }
 
-/* Hero Masthead — tight, factual, zero marketing fluff */
+/* Hero Masthead — tight, persona-first, zero scroll blocker */
 .desk-masthead {
-  margin-bottom: 16px;
+  margin-bottom: 10px;
 }
 
 .masthead-eyebrow {
@@ -127,10 +127,10 @@ select:focus-visible {
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 4px 8px;
   font-size: var(--text-xs);
   color: var(--ink-muted);
-  margin-bottom: 6px;
+  margin-bottom: 4px;
 }
 
 .source-chip {
@@ -150,8 +150,8 @@ select:focus-visible {
 }
 
 .desk-title {
-  margin: 0 0 6px;
-  font-size: var(--text-2xl);
+  margin: 0 0 4px;
+  font-size: 1.56rem;
   line-height: 1.22;
   letter-spacing: -0.03em;
   font-weight: 800;
@@ -159,9 +159,9 @@ select:focus-visible {
 
 .desk-lead {
   margin: 0;
-  font-size: 0.94rem;
+  font-size: 0.88rem;
   color: var(--ink-muted);
-  line-height: 1.5;
+  line-height: 1.45;
 }
 
 .desk-lead strong {
@@ -170,7 +170,7 @@ select:focus-visible {
 
 /* Specimen Selector Strip */
 .specimen-bar {
-  margin-bottom: 14px;
+  margin-bottom: 10px;
 }
 
 .filter-row {
@@ -346,16 +346,30 @@ select:focus-visible {
 
 /* Dial Well */
 .dial-well {
-  margin: 14px 0 12px;
-  padding: 12px 12px 10px;
+  margin: 10px 0 10px;
+  padding: 10px 10px 8px;
   background: var(--tape-paper);
   border: 1.5px solid var(--border-strong);
   border-radius: var(--radius-md);
 }
 
+.instant-deck {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.instant-deck .instant-play-btn {
+  width: 100%;
+  flex: 0 0 auto;
+  height: auto;
+  min-height: 48px;
+}
+
 .dial-svg-wrap {
   width: 100%;
-  max-width: 560px;
+  max-width: 520px;
   margin: 0 auto;
 }
 
@@ -434,6 +448,8 @@ select:focus-visible {
   background: #171b1c;
   color: #d9e6df;
   border-radius: var(--radius-sm);
+  overflow: hidden;
+  max-width: 100%;
 }
 
 .scope-label {
@@ -445,8 +461,11 @@ select:focus-visible {
 }
 
 .scope-canvas {
+  flex: 1 1 0;
+  min-width: 0;
   width: 100%;
-  height: 30px;
+  max-width: 100%;
+  height: 26px;
   display: block;
 }
 

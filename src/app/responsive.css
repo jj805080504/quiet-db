@@ -1,30 +1,83 @@
 /* ==========================================================================
    Responsive Rules — Verified at 320 / 360 / 375 / 390 / 412 / 430 / 1440px
+   Zero-scroll above-the-fold dial + mode rocker + Play button at 375x812!
    ========================================================================== */
 
 @media (max-width: 640px) {
+  .site-header-inner {
+    padding: 6px 12px;
+    gap: 4px;
+  }
+
+  .site-nav a {
+    min-height: 34px;
+    padding: 2px 8px;
+    font-size: 0.8rem;
+  }
+
   .desk-main {
-    padding: 14px 12px 44px;
+    padding: 10px 12px 44px;
+  }
+
+  .desk-masthead {
+    margin-bottom: 8px;
   }
 
   .desk-title {
-    font-size: 1.44rem;
+    font-size: 1.24rem;
+    line-height: 1.22;
+  }
+
+  .desk-lead {
+    font-size: 0.8rem;
+    line-height: 1.38;
+  }
+
+  .specimen-bar {
+    margin-bottom: 8px;
+  }
+
+  .specimen-tab {
+    min-height: 44px;
+    padding: 4px 10px;
   }
 
   .meter-chassis {
-    padding: 14px 12px 0;
+    padding: 10px 10px 0;
   }
 
   .meter-nameplate {
-    padding: 2px 4px 10px;
+    padding: 4px 12px 8px;
+    gap: 4px;
   }
 
   .meter-model-title {
-    font-size: 1.18rem;
+    font-size: 1.06rem;
   }
 
   .dial-well {
-    padding: 10px 8px 8px;
+    margin: 8px 0 8px;
+    padding: 8px 6px 8px;
+  }
+
+  /* Keep 2-column mode rocker compact side-by-side on 375px+ so Play button stays above fold! */
+  .mode-rocker-btn {
+    min-height: 48px;
+    padding: 6px 8px;
+  }
+
+  .mode-rocker-title {
+    font-size: 0.8rem;
+  }
+
+  .mode-rocker-sub {
+    font-size: 0.67rem;
+  }
+
+  .instant-play-btn {
+    min-height: 46px;
+    font-size: 0.88rem;
+    padding: 8px 12px;
   }
 
   .readout-strip {
@@ -38,11 +91,35 @@
     align-items: baseline;
     justify-content: space-between;
     gap: 2px 8px;
-    padding: 8px 10px;
+    padding: 7px 9px;
   }
 
   .readout-caption {
     width: 100%;
+  }
+
+  .tape-slot {
+    margin: 6px -10px 0;
+  }
+
+  .tape-paper {
+    margin: 0 -4px -10px;
+    padding: 12px 10px 14px;
+  }
+
+  .action-strip .btn-secondary {
+    flex: 1 1 calc(50% - 4px);
+    text-align: center;
+  }
+}
+
+@media (max-width: 359px) {
+  .brand-mark {
+    font-size: 0.94rem;
+  }
+
+  .desk-title {
+    font-size: 1.14rem;
   }
 
   .mode-rocker {
@@ -52,34 +129,6 @@
   .mode-rocker-btn + .mode-rocker-btn {
     border-left: 0;
     border-top: 1.5px solid var(--border-strong);
-  }
-
-  .tape-slot {
-    margin: 6px -12px 0;
-  }
-
-  .tape-paper {
-    margin: 0 -4px -14px;
-    padding: 14px 12px 16px;
-  }
-
-  .action-strip .btn-secondary {
-    flex: 1 1 calc(50% - 4px);
-    text-align: center;
-  }
-}
-
-@media (max-width: 374px) {
-  .site-header-inner {
-    padding: 10px 12px;
-  }
-
-  .brand-mark {
-    font-size: 0.96rem;
-  }
-
-  .desk-title {
-    font-size: 1.3rem;
   }
 
   .action-strip .btn-secondary {

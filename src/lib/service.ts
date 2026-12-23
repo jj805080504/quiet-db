@@ -3,6 +3,7 @@ import {
   APPLIANCE_CATALOG,
   AUDITED_CATEGORIES,
   AUDITED_QUESTIONS,
+  STATUTORY_NOISE_REFS,
   type ApplianceSpecEntry,
   type AuditedCategoryConfig,
 } from "./appliances";
@@ -15,6 +16,7 @@ import {
 } from "./claimParser";
 import {
   fetchAllCategoriesKo,
+  fetchBulkQuestionResults,
   fetchCategoryQuestions,
   fetchCategoryRankings,
   fetchEntityOverview,
@@ -41,10 +43,10 @@ export interface AuditedApplianceItem {
   tapes: ParsedAiTapeStrip[];
   aiLowestQuotedDb: number | null;
   aiHighestQuotedDb: number | null;
-  /** Exact psychoacoustic loudness ratio using verified specs (or AI low -> verified max) */
   perceivedLoudnessRatio: number | null;
   acousticPowerRatio: number | null;
   dbGap: number | null;
+  exceedsLegalNight40: boolean | null;
 }
 
 export interface AuditedQuestionSummary {
@@ -59,13 +61,40 @@ export interface AuditedQuestionSummary {
   dbMentionAnswers: number;
   totalDbMentions: number;
   lowModeDbMentions: number;
+  below40DbMentions: number;
   lowestDbCited: number | null;
   tapes: ParsedAiTapeStrip[];
+}
+
+export interface ModelOmissionRow {
+  modelName: string;
+  provider: string;
+  totalAnswers: number;
+  quietClaimAnswers: number;
+  quietClaimPct: number;
+  noNumberQuietAnswers: number;
+  noNumberQuietPct: number;
+  dbMentions: number;
+  below40DbMentions: number;
+  sampleQuestionSlug: string;
+}
+
+export interface ContradictionEvidence {
+  questionSlug: string;
+  questionText: string;
+  modelName: string;
+  weekStart: string;
+  quietPhrase: string;
+  loudWarningPhrase: string;
+  quietExcerpt: string;
+  loudExcerpt: string;
+  quotedDb: number | null;
 }
 
 export interface AuditAggregateStats {
   totalQuestions: number;
   totalAnswers: number;
+  distinctEntityCount: number;
   quietClaimAnswers: number;
   quietClaimPct: number;
   noNumberQuietAnswers: number;
@@ -74,7 +103,11 @@ export interface AuditAggregateStats {
   totalDbMentions: number;
   lowModeDbMentions: number;
   lowModeDbMentionsPct: number;
+  below40DbMentions: number;
+  below40DbMentionsPct: number;
+  selfContradictionCount: number;
   verifiedGapProducts: number;
+  exceedingLegal40Products: number;
   unpublishedMaxProducts: number;
 }
 
@@ -85,6 +118,8 @@ export interface HomeAuditPayload {
   stats: AuditAggregateStats;
   appliances: AuditedApplianceItem[];
   questions: AuditedQuestionSummary[];
+  modelBiasRows: ModelOmissionRow[];
+  contradictions: ContradictionEvidence[];
   categories: {
     config: AuditedCategoryConfig;
     totalBrands: number;
@@ -94,7 +129,12 @@ export interface HomeAuditPayload {
   }[];
 }
 
-async function mapChunked<T, R>(items: T[], chunkSize: number, delayMs: number, fn: (item: T) => Promise<R>): Promise<R[]> {
+async function mapChunked<T, R>(
+  items: T[],
+  chunkSize: number,
+  delayMs: number,
+  fn: (item: T) => Promise<R>
+): Promise<R[]> {
   const out: R[] = [];
   for (let i = 0; i < items.length; i += chunkSize) {
     const slice = items.slice(i, i + chunkSize);
@@ -150,6 +190,7 @@ function buildQuestionSummary(
   const dbMentionAnswers = tapes.filter((t) => t.dbMentions.length > 0).length;
   const allMentions = tapes.flatMap((t) => t.dbMentions);
   const lowModeDbMentions = allMentions.filter((m) => m.isLowCondition).length;
+  const below40DbMentions = allMentions.filter((m) => m.isBelowLegalNight40).length;
   const lowestDbCited = allMentions.length > 0 ? Math.min(...allMentions.map((m) => m.value)) : null;
 
   return {
@@ -164,17 +205,18 @@ function buildQuestionSummary(
     dbMentionAnswers,
     totalDbMentions: allMentions.length,
     lowModeDbMentions,
+    below40DbMentions,
     lowestDbCited,
     tapes,
   };
 }
 
 export async function buildHomeAuditData(): Promise<HomeAuditPayload> {
-  // 1) Fetch latest weekly run ONCE first so all subsequent cachedByRun calls share run.id
+  // 1) Fetch active weekly run ONCE first
   const run = await getLatestCompletedRun();
 
-  // 2) Fetch 4 category rankings in 2 gentle chunks
-  const rankingWrapped = await mapChunked(AUDITED_CATEGORIES, 2, 220, async (c) => ({
+  // 2) Fetch 4 category rankings
+  const rankingWrapped = await mapChunked(AUDITED_CATEGORIES, 2, 200, async (c) => ({
     key: c.key,
     res: await fetchCategoryRankings(c.key, 25),
   }));
@@ -185,27 +227,118 @@ export async function buildHomeAuditData(): Promise<HomeAuditPayload> {
     if (item.res.stale) anyStale = true;
   }
 
-  // 3) Fetch 12 live Korean appliance questions in chunks of 3 (260ms spacing -> respects 30 req/min burst cap!)
-  const questionWrapped = await mapChunked(AUDITED_QUESTIONS, 3, 260, async (q) => ({
-    cfg: q,
-    res: await fetchQuestionResults(q.slug),
-  }));
+  // 3) Fetch ALL 49 live home-appliance questions in just 5 BULK API calls (10 slugs per batch!)
+  const batches: typeof AUDITED_QUESTIONS[] = [];
+  for (let i = 0; i < AUDITED_QUESTIONS.length; i += 10) {
+    batches.push(AUDITED_QUESTIONS.slice(i, i + 10));
+  }
+  const bulkWrapped = await mapChunked(batches, 2, 240, async (batch) => {
+    const res = await fetchBulkQuestionResults(batch.map((q) => q.slug));
+    return { batch, res };
+  });
 
+  const cfgBySlug = new Map(AUDITED_QUESTIONS.map((q) => [q.slug, q]));
   const rawQuestionMap = new Map<string, GenRankQuestionResultsResponse>();
   const questionSummaries: AuditedQuestionSummary[] = [];
-  for (const item of questionWrapped) {
-    if (item.res.stale) anyStale = true;
-    rawQuestionMap.set(item.cfg.slug, item.res.data);
-    questionSummaries.push(buildQuestionSummary(item.cfg, item.res.data));
+  const distinctEntities = new Set<string>();
+
+  for (const { res } of bulkWrapped) {
+    if (res.stale) anyStale = true;
+    for (const qRes of res.data.results || []) {
+      const slug = qRes.question?.slug;
+      if (!slug) continue;
+      rawQuestionMap.set(slug, qRes);
+      for (const r of qRes.responses || []) {
+        for (const e of r.entities || []) {
+          if (e.id) distinctEntities.add(e.id);
+        }
+      }
+      const cfg = cfgBySlug.get(slug) ?? {
+        slug,
+        categoryKey: "products-home-air",
+        shortLabel: qRes.question.text.slice(0, 14),
+      };
+      questionSummaries.push(buildQuestionSummary(cfg, qRes));
+    }
   }
 
-  // 4) Compute strict answer-level vs dB-mention-level denominator stats (never conflating them!)
+  // 4) Compute strict answer-level vs dB-mention-level denominator stats + per-AI-model bias + self-contradictions
   const totalAnswers = questionSummaries.reduce((acc, q) => acc + q.totalAnswers, 0);
   const quietClaimAnswers = questionSummaries.reduce((acc, q) => acc + q.quietClaimAnswers, 0);
   const noNumberQuietAnswers = questionSummaries.reduce((acc, q) => acc + q.noNumberQuietAnswers, 0);
   const answersWithAnyDb = questionSummaries.reduce((acc, q) => acc + q.dbMentionAnswers, 0);
   const totalDbMentions = questionSummaries.reduce((acc, q) => acc + q.totalDbMentions, 0);
   const lowModeDbMentions = questionSummaries.reduce((acc, q) => acc + q.lowModeDbMentions, 0);
+  const below40DbMentions = questionSummaries.reduce((acc, q) => acc + q.below40DbMentions, 0);
+
+  const modelAgg = new Map<
+    string,
+    {
+      provider: string;
+      totalAnswers: number;
+      quietClaimAnswers: number;
+      noNumberQuietAnswers: number;
+      dbMentions: number;
+      below40DbMentions: number;
+      sampleQuestionSlug: string;
+    }
+  >();
+
+  const contradictions: ContradictionEvidence[] = [];
+
+  for (const q of questionSummaries) {
+    for (const t of q.tapes) {
+      const entry = modelAgg.get(t.modelName) ?? {
+        provider: t.provider,
+        totalAnswers: 0,
+        quietClaimAnswers: 0,
+        noNumberQuietAnswers: 0,
+        dbMentions: 0,
+        below40DbMentions: 0,
+        sampleQuestionSlug: q.slug,
+      };
+      entry.totalAnswers += 1;
+      if (t.hasQuietClaim) {
+        entry.quietClaimAnswers += 1;
+        entry.sampleQuestionSlug = q.slug;
+        if (t.status === "NO_NUMBER") entry.noNumberQuietAnswers += 1;
+      }
+      entry.dbMentions += t.dbMentions.length;
+      entry.below40DbMentions += t.dbMentions.filter((m) => m.isBelowLegalNight40).length;
+      modelAgg.set(t.modelName, entry);
+
+      if (t.hasQuietClaim && t.hasLoudWarning && t.quietPhrase && t.loudWarningPhrase && t.loudWarningExcerpt) {
+        contradictions.push({
+          questionSlug: q.slug,
+          questionText: q.text,
+          modelName: t.modelName,
+          weekStart: q.weekStart,
+          quietPhrase: t.quietPhrase,
+          loudWarningPhrase: t.loudWarningPhrase,
+          quietExcerpt: t.quoteExcerpt,
+          loudExcerpt: t.loudWarningExcerpt,
+          quotedDb: t.quotedDb,
+        });
+      }
+    }
+  }
+
+  const modelBiasRows: ModelOmissionRow[] = [...modelAgg.entries()]
+    .filter(([, v]) => v.totalAnswers >= 10)
+    .map(([modelName, v]) => ({
+      modelName,
+      provider: v.provider,
+      totalAnswers: v.totalAnswers,
+      quietClaimAnswers: v.quietClaimAnswers,
+      quietClaimPct: Number(((v.quietClaimAnswers / Math.max(1, v.totalAnswers)) * 100).toFixed(1)),
+      noNumberQuietAnswers: v.noNumberQuietAnswers,
+      noNumberQuietPct:
+        v.quietClaimAnswers > 0 ? Math.round((v.noNumberQuietAnswers / v.quietClaimAnswers) * 100) : 0,
+      dbMentions: v.dbMentions,
+      below40DbMentions: v.below40DbMentions,
+      sampleQuestionSlug: v.sampleQuestionSlug,
+    }))
+    .sort((a, b) => b.quietClaimPct - a.quietClaimPct);
 
   // 5) Attach live parsed AI tape strips to each curated appliance
   const appliances: AuditedApplianceItem[] = APPLIANCE_CATALOG.map((spec) => {
@@ -251,7 +384,6 @@ export async function buildHomeAuditData(): Promise<HomeAuditPayload> {
       }
     }
 
-    // If a product wasn't explicitly named in this week's slice, show its primary category question responses honestly
     const fallbackQ = rawQuestionMap.get(spec.primaryQuestionSlug);
     const effectiveTapes =
       matchedTapes.length > 0
@@ -277,7 +409,6 @@ export async function buildHomeAuditData(): Promise<HomeAuditPayload> {
     const aiLowestQuotedDb = quotedValues.length > 0 ? Math.min(...quotedValues) : null;
     const aiHighestQuotedDb = quotedValues.length > 0 ? Math.max(...quotedValues) : null;
 
-    // Gap calculation uses ONLY verified official numbers (never demoFallbackMaxDb!)
     const baseLowForGap = spec.minDb ?? aiLowestQuotedDb;
     const dbGap =
       spec.maxDb !== null && baseLowForGap !== null && spec.maxDb > baseLowForGap
@@ -285,6 +416,7 @@ export async function buildHomeAuditData(): Promise<HomeAuditPayload> {
         : null;
     const perceivedLoudnessRatio = computePerceivedLoudnessRatio(baseLowForGap, spec.maxDb);
     const acousticPowerRatio = computeAcousticPowerRatio(baseLowForGap, spec.maxDb);
+    const exceedsLegalNight40 = spec.maxDb !== null ? spec.maxDb > STATUTORY_NOISE_REFS.nightAirborneDb : null;
 
     return {
       spec,
@@ -302,8 +434,14 @@ export async function buildHomeAuditData(): Promise<HomeAuditPayload> {
       perceivedLoudnessRatio,
       acousticPowerRatio,
       dbGap,
+      exceedsLegalNight40,
     };
   });
+
+  // Sort questions so the highest quiet-claim / no-number questions appear first
+  const sortedQuestions = [...questionSummaries].sort(
+    (a, b) => b.noNumberQuietAnswers - a.noNumberQuietAnswers || b.quietClaimAnswers - a.quietClaimAnswers
+  );
 
   const categories = AUDITED_CATEGORIES.map((config) => {
     const rData = rankingsMap.get(config.key);
@@ -324,21 +462,31 @@ export async function buildHomeAuditData(): Promise<HomeAuditPayload> {
     stats: {
       totalQuestions: questionSummaries.length,
       totalAnswers,
+      distinctEntityCount: distinctEntities.size,
       quietClaimAnswers,
-      quietClaimPct: totalAnswers > 0 ? Math.round((quietClaimAnswers / totalAnswers) * 100) : 0,
+      quietClaimPct: Number(((quietClaimAnswers / Math.max(1, totalAnswers)) * 100).toFixed(1)),
       noNumberQuietAnswers,
-      noNumberQuietPct: quietClaimAnswers > 0 ? Math.round((noNumberQuietAnswers / quietClaimAnswers) * 100) : 0,
+      noNumberQuietPct:
+        quietClaimAnswers > 0 ? Number(((noNumberQuietAnswers / quietClaimAnswers) * 100).toFixed(1)) : 0,
       answersWithAnyDb,
       totalDbMentions,
       lowModeDbMentions,
-      lowModeDbMentionsPct: totalDbMentions > 0 ? Math.round((lowModeDbMentions / totalDbMentions) * 100) : 0,
+      lowModeDbMentionsPct:
+        totalDbMentions > 0 ? Number(((lowModeDbMentions / totalDbMentions) * 100).toFixed(1)) : 0,
+      below40DbMentions,
+      below40DbMentionsPct:
+        totalDbMentions > 0 ? Number(((below40DbMentions / totalDbMentions) * 100).toFixed(1)) : 0,
+      selfContradictionCount: contradictions.length,
       verifiedGapProducts: appliances.filter((a) => a.spec.specStatus === "GAP_VERIFIED").length,
+      exceedingLegal40Products: appliances.filter((a) => a.exceedsLegalNight40 === true).length,
       unpublishedMaxProducts: appliances.filter(
         (a) => a.spec.specStatus === "MAX_UNPUBLISHED" || a.spec.specStatus === "BOTH_UNPUBLISHED"
       ).length,
     },
     appliances,
-    questions: questionSummaries,
+    questions: sortedQuestions,
+    modelBiasRows,
+    contradictions: contradictions.slice(0, 8),
     categories,
   };
 }
@@ -359,12 +507,13 @@ export async function buildApplianceDetail(slug: string): Promise<{
     const ov = await fetchEntityOverview(item.spec.entityId);
     overview = ov.data;
   } catch {
-    // Some long-tail entities may not return overview; graceful null
     overview = null;
   }
 
   const alternatives = home.appliances.filter(
-    (a) => a.spec.slug !== item.spec.slug && (a.spec.deviceType === item.spec.deviceType || a.spec.categoryKey === item.spec.categoryKey)
+    (a) =>
+      a.spec.slug !== item.spec.slug &&
+      (a.spec.deviceType === item.spec.deviceType || a.spec.categoryKey === item.spec.categoryKey)
   );
 
   return {
@@ -391,7 +540,7 @@ export async function buildCategoryDetail(key: string): Promise<{
   const home = await buildHomeAuditData();
   const [rankingsWrap, catQWrap] = await Promise.all([
     fetchCategoryRankings(key, 25),
-    fetchCategoryQuestions(key, 12),
+    fetchCategoryQuestions(key, 15),
   ]);
 
   return {

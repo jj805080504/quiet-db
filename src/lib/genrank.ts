@@ -79,6 +79,12 @@ export interface GenRankQuestionResultsResponse {
   responses: GenRankQuestionModelResponse[];
 }
 
+export interface GenRankBulkQuestionResultsResponse {
+  meta?: { week_start?: string };
+  results: GenRankQuestionResultsResponse[];
+  missing?: string[];
+}
+
 export interface GenRankEntityOverviewResponse {
   meta: { week_start?: string; measured_at?: string };
   entity: {
@@ -117,7 +123,7 @@ interface CacheEntry<T> {
 
 const RUN_CHECK_TTL_MS = 15 * 60 * 1000;
 const g = globalThis as unknown as {
-  __qdbRun?: { run: GenRankRun; fetchedAt: number };
+  __qdbRun?: { run: GenRankRun; allRuns: GenRankRun[]; fetchedAt: number };
   __qdbData?: Map<string, CacheEntry<unknown>>;
   __qdbStats?: { hits: number; fetches: number; lastRunCheck: string | null };
 };
@@ -140,9 +146,9 @@ async function rawFetch<T>(pathWithQuery: string, attempt = 0): Promise<T> {
       headers: {
         Authorization: `Bearer ${key}`,
         Accept: "application/json",
-        "User-Agent": "QuietDb-SSR/1.0 (+https://www.genrank.com)",
+        "User-Agent": "QuietDb-SSR/2.0 (+https://www.genrank.com)",
       },
-      signal: AbortSignal.timeout(12000),
+      signal: AbortSignal.timeout(15000),
       next: { revalidate: pathWithQuery.startsWith("/runs") ? 900 : 3600 },
     });
   } catch (err) {
@@ -152,7 +158,7 @@ async function rawFetch<T>(pathWithQuery: string, attempt = 0): Promise<T> {
     }
     const isTimeout = err instanceof Error && (err.name === "TimeoutError" || err.name === "AbortError");
     throw new GenRankApiError(
-      isTimeout ? "GenRank.com API 응답이 12초를 초과했습니다." : "GenRank.com API 연결에 실패했습니다.",
+      isTimeout ? "GenRank.com API 응답이 15초를 초과했습니다." : "GenRank.com API 연결에 실패했습니다.",
       isTimeout ? 504 : 502,
       isTimeout ? "TIMEOUT" : "NETWORK_ERROR"
     );
@@ -162,7 +168,8 @@ async function rawFetch<T>(pathWithQuery: string, attempt = 0): Promise<T> {
     const retryAfter = res.headers.get("Retry-After") ?? undefined;
     if ((res.status === 429 || res.status >= 500) && attempt < 2) {
       const retrySec = retryAfter ? Number(retryAfter) : NaN;
-      const delayMs = Number.isFinite(retrySec) && retrySec > 0 && retrySec <= 8 ? retrySec * 1000 : 1800 * (attempt + 1);
+      const delayMs =
+        Number.isFinite(retrySec) && retrySec > 0 && retrySec <= 8 ? retrySec * 1000 : 1800 * (attempt + 1);
       await new Promise((r) => setTimeout(r, delayMs));
       return rawFetch<T>(pathWithQuery, attempt + 1);
     }
@@ -192,9 +199,10 @@ export async function getLatestCompletedRun(): Promise<GenRankRun> {
     if (cached) return cached.run;
     throw err;
   }
+  const allRuns = data.runs ?? [];
   const latest =
-    data.runs?.find((r) => r.status === "completed") ??
-    data.runs?.[0] ?? {
+    allRuns.find((r) => r.status === "completed") ??
+    allRuns[0] ?? {
       id: "fallback",
       week_start: new Date().toISOString().slice(0, 10),
       scope: "national",
@@ -206,7 +214,7 @@ export async function getLatestCompletedRun(): Promise<GenRankRun> {
   if (cached && cached.run.id !== latest.id) {
     g.__qdbData!.clear();
   }
-  g.__qdbRun = { run: latest, fetchedAt: now };
+  g.__qdbRun = { run: latest, allRuns, fetchedAt: now };
   g.__qdbStats!.lastRunCheck = new Date(now).toISOString();
   return latest;
 }
@@ -234,17 +242,26 @@ export async function cachedByRun<T>(
 }
 
 export const fetchAllCategoriesKo = () =>
-  cachedByRun<{ meta: { week_start?: string }; total: number; categories: GenRankCategoryItem[] }>("/categories?language=ko");
+  cachedByRun<{ meta: { week_start?: string }; total: number; categories: GenRankCategoryItem[] }>(
+    "/categories?language=ko"
+  );
 
 export const fetchCategoryRankings = (categoryKey: string, limit = 25) =>
   cachedByRun<GenRankCategoryRankingsResponse>(
     `/categories/${encodeURIComponent(categoryKey)}/rankings?language=ko&limit=${limit}`
   );
 
-export const fetchCategoryQuestions = (categoryKey: string, limit = 10) =>
-  cachedByRun<{ category: { key: string; name_ko: string; name_en: string }; total: number; questions: GenRankCategoryQuestion[] }>(
-    `/categories/${encodeURIComponent(categoryKey)}/questions?language=ko&limit=${limit}`
-  );
+export const fetchCategoryQuestions = (categoryKey: string, limit = 15) =>
+  cachedByRun<{
+    category: { key: string; name_ko: string; name_en: string };
+    total: number;
+    questions: GenRankCategoryQuestion[];
+  }>(`/categories/${encodeURIComponent(categoryKey)}/questions?language=ko&limit=${limit}`);
+
+export const fetchBulkQuestionResults = (slugs: string[]) => {
+  const joined = slugs.map((s) => encodeURIComponent(s)).join(",");
+  return cachedByRun<GenRankBulkQuestionResultsResponse>(`/questions/results?language=ko&slugs=${joined}`);
+};
 
 export const fetchQuestionResults = (questionSlug: string) =>
   cachedByRun<GenRankQuestionResultsResponse>(`/questions/${encodeURIComponent(questionSlug)}/results?language=ko`);
@@ -287,5 +304,5 @@ export function formatNextRunCountdown(weekStart?: string | null): string {
   const nowKst = new Date(Date.now() + 9 * 3600_000);
   const todayUtc = Date.UTC(nowKst.getUTCFullYear(), nowKst.getUTCMonth(), nowKst.getUTCDate());
   const diffDays = Math.max(0, Math.round((nextUtc - todayUtc) / 86400_000));
-  return diffDays === 0 ? `다음 새 측정 ${nextStr} (오늘 갱신)` : `다음 새 측정 ${nextStr}까지 D-${diffDays}`;
+  return diffDays === 0 ? `다음 측정 ${nextStr} (오늘)` : `다음 측정 ${nextStr} (D-${diffDays})`;
 }

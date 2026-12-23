@@ -11,7 +11,7 @@ export const dynamic = "force-dynamic";
 export const metadata: Metadata = buildPageMetadata({
   title: "측정·검증 근거 — GenRank API v2 연동 · 음향 공식 · 제조사 출처",
   description:
-    "조용하다, 몇 dB?가 GenRank.com API v2 6개 경로에서 실시간 AI 답변을 추출하는 규칙, +10dB 청감 2배 계산식, 브라우저 청음·마이크 한계와 제조사 공식 스펙 출처를 투명하게 공개합니다.",
+    "조용하다, 몇 dB?가 GenRank.com API v2 7개 경로에서 49개 가전 질문·303편 실시간 AI 답변을 추출하는 규칙, 야간 법정 기준 40dB(A), +10dB 청감 2배 계산식, 브라우저 청음·마이크 한계와 제조사 공식 스펙 출처를 투명하게 공개합니다.",
   path: "/methodology",
   ogTitle: "측정·검증 근거",
   ogSub: "GenRank API v2 실시간 연동 · 청감 배수 계산 · 제조사 미표기 분리 원칙",
@@ -40,8 +40,8 @@ export default async function MethodologyPage() {
         </header>
 
         <section className="ledger-section" style={{ marginTop: 18 }}>
-          <p className="section-kicker">01 · GENRANK API v2 LIVE ARCHITECTURE</p>
-          <h2 className="section-heading">서버 전용 GenRank API v2 6개 경로 & 주간 캐시 전략</h2>
+          <p className="section-kicker">01 · GENRANK API v2 LIVE ARCHITECTURE (7 ENDPOINTS)</p>
+          <h2 className="section-heading">서버 전용 GenRank API v2 7개 경로 & 주간 캐시 전략</h2>
           <div className="audit-ledger-box">
             <div className="ledger-row">
               <span className="ledger-row-title">1. /api/v2/runs?language=ko</span>
@@ -56,25 +56,37 @@ export default async function MethodologyPage() {
             <div className="ledger-row">
               <span className="ledger-row-title">3~4. /categories/{"{key}"}/rankings · /questions</span>
               <span className="ledger-row-metric">4개 가전 부문</span>
-              <span className="ledger-row-sub">공기·냉방, 주방 소형, 대형 가전, 청소기 부문 순위와 질문 목록을 조회합니다.</span>
+              <span className="ledger-row-sub">공기·냉방, 주방 소형, 대형 가전, 청소기 부문 순위와 49개 질문 목록을 조회합니다.</span>
             </div>
             <div className="ledger-row">
-              <span className="ledger-row-title">5. /questions/{"{slug}"}/results?language=ko</span>
+              <span className="ledger-row-title">5. /api/v2/questions/results?language=ko&amp;slugs=...</span>
               <span className="ledger-row-metric">{info.stats.totalQuestions}개 질문 · {info.stats.totalAnswers}편</span>
-              <span className="ledger-row-sub">AI 모델별 답변 원문 텍스트(response_text)에서 조용 표현과 dB/데시벨 수치를 실시간 추출합니다.</span>
+              <span className="ledger-row-sub">벌크 엔드포인트 5회 호출로 4개 가전 부문 전체 49개 질문·{info.stats.totalAnswers}편 답변 원문(response_text)과 {info.stats.distinctEntityCount}개 제품/브랜드를 전수 점검합니다.</span>
             </div>
             <div className="ledger-row">
-              <span className="ledger-row-title">6. /entities/{"{id}"}/overview?language=ko</span>
-              <span className="ledger-row-metric">14개 가전 정밀 페이지</span>
+              <span className="ledger-row-title">6. /questions/{"{slug}"}/results?language=ko</span>
+              <span className="ledger-row-metric">49개 질문 개별 상세 (/q/[slug])</span>
+              <span className="ledger-row-sub">질문별 페이지에서 AI 모델별 전체 원문 인용구와 추출 dB 수치를 대조합니다.</span>
+            </div>
+            <div className="ledger-row">
+              <span className="ledger-row-title">7. /entities/{"{id}"}/overview?language=ko</span>
+              <span className="ledger-row-metric">14개 가전 정밀 페이지 (/p/[slug])</span>
               <span className="ledger-row-sub">제품별 4주 포함률과 AI 인용 출처 도메인을 상세 페이지(/p/[slug])에 연결합니다.</span>
             </div>
           </div>
         </section>
 
         <section className="ledger-section">
-          <p className="section-kicker">02 · PSYCHOACOUSTICS & BROWSER LIMITS</p>
-          <h2 className="section-heading">청감 배수 공식과 브라우저 소리·마이크의 한계</h2>
+          <p className="section-kicker">02 · STATUTORY NIGHTTIME LINE &amp; PSYCHOACOUSTICS</p>
+          <h2 className="section-heading">한국 법정 야간 소음 기준선(40 dB)과 브라우저 청음·마이크 한계</h2>
           <div className="audit-ledger-box">
+            <div className="ledger-row">
+              <span className="ledger-row-title">야간 법정 기준선 40 dB(A) (참고 기준)</span>
+              <span className="ledger-row-metric">22:00~06:00 · 40 dB(A)</span>
+              <span className="ledger-row-sub">
+                국가법령정보센터 「공동주택 층간소음의 범위와 기준에 관한 규칙」 제3조·별표(2023.1 개정)의 야간 공기전달 소음 5분 등가소음도 40 dB(A)와 「환경정책기본법 시행령」 별표 1 전용주거지역 야간 40 dB(A)를 객관적 야간 참고선으로 계기판에 표시합니다(가전 단품 법적 규제치가 아닌 야간 주거 환경 참고선임을 명시).
+              </span>
+            </div>
             <div className="ledger-row">
               <span className="ledger-row-title">청감 크기 배수 계산식 (검증된 공식 수치 간 대조만 계산)</span>
               <span className="ledger-row-metric">2^((max - low) / 10)</span>
