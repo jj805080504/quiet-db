@@ -1,0 +1,62 @@
+/* ==========================================================================
+   《조용하다, 몇 dB?》 Design Tokens — Acoustic Lab Graph Paper & Analog SPL Meter
+   Zero gradients · Zero glassmorphism · Zero emoji icons · Strict 4-ink palette
+   ========================================================================== */
+
+:root {
+  /* Paper & Hardware Instrument Surfaces */
+  --bg-paper: #f4f1e8;
+  --bg-grid-line: rgba(24, 27, 29, 0.048);
+  --meter-plate: #fbf9f2;
+  --meter-recess: #efeadd;
+  --tape-paper: #fffdf7;
+  --tape-edge: #d8d1be;
+
+  /* 4-Ink Acoustic Instrument Palette */
+  --ink: #171a1c;
+  --ink-muted: #52575c;
+  --ink-faint: #777d82;
+  --border-strong: #1c2023;
+  --border-subtle: #cfc8b6;
+
+  --vermilion: #c22820;
+  --vermilion-soft: #faeae8;
+  --vermilion-line: #d9827b;
+
+  --amber: #97580c;
+  --amber-soft: #faf1df;
+  --amber-line: #d4a65a;
+
+  --pine: #155c42;
+  --pine-soft: #e6f2ec;
+  --pine-line: #76b29a;
+
+  /* Typography */
+  --font-sans: "Pretendard Variable", "Pretendard", "Noto Sans KR", "Apple SD Gothic Neo", "Malgun Gothic", -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-mono: "IBM Plex Mono", "JetBrains Mono", "D2Coding", ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  /* Type Scale */
+  --text-xs: 0.75rem;    /* 12px */
+  --text-sm: 0.875rem;   /* 14px */
+  --text-base: 1rem;     /* 16px */
+  --text-lg: 1.125rem;   /* 18px */
+  --text-xl: 1.375rem;   /* 22px */
+  --text-2xl: 1.75rem;   /* 28px */
+
+  /* Spacing & Layout (Single-column physical instrument desk) */
+  --desk-max: 740px;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+
+  /* Instrument Geometry */
+  --radius-sm: 3px;
+  --radius-md: 6px;
+  --radius-lg: 10px;
+  --shadow-plate: 0 2px 0 rgba(23, 26, 28, 0.12);
+  --touch-min: 44px;
+}

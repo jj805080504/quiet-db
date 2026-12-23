@@ -1,0 +1,88 @@
+/* ==========================================================================
+   Responsive Rules — Verified at 320 / 360 / 375 / 390 / 412 / 430 / 1440px
+   ========================================================================== */
+
+@media (max-width: 640px) {
+  .desk-main {
+    padding: 14px 12px 44px;
+  }
+
+  .desk-title {
+    font-size: 1.44rem;
+  }
+
+  .meter-chassis {
+    padding: 14px 12px 0;
+  }
+
+  .meter-nameplate {
+    padding: 2px 4px 10px;
+  }
+
+  .meter-model-title {
+    font-size: 1.18rem;
+  }
+
+  .dial-well {
+    padding: 10px 8px 8px;
+  }
+
+  .readout-strip {
+    grid-template-columns: 1fr;
+    gap: 6px;
+  }
+
+  .readout-cell {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 2px 8px;
+    padding: 8px 10px;
+  }
+
+  .readout-caption {
+    width: 100%;
+  }
+
+  .mode-rocker {
+    grid-template-columns: 1fr;
+  }
+
+  .mode-rocker-btn + .mode-rocker-btn {
+    border-left: 0;
+    border-top: 1.5px solid var(--border-strong);
+  }
+
+  .tape-slot {
+    margin: 6px -12px 0;
+  }
+
+  .tape-paper {
+    margin: 0 -4px -14px;
+    padding: 14px 12px 16px;
+  }
+
+  .action-strip .btn-secondary {
+    flex: 1 1 calc(50% - 4px);
+    text-align: center;
+  }
+}
+
+@media (max-width: 374px) {
+  .site-header-inner {
+    padding: 10px 12px;
+  }
+
+  .brand-mark {
+    font-size: 0.96rem;
+  }
+
+  .desk-title {
+    font-size: 1.3rem;
+  }
+
+  .action-strip .btn-secondary {
+    flex: 1 1 100%;
+  }
+}
